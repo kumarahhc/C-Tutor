@@ -1,0 +1,20 @@
+{
+  "assignment": "Lab 1 - Sum of integers",
+  "course_level": "first-year introductory C programming course",
+  "description": "Write a C program that reads an integer n from standard input, followed by n integers. Print the sum of the n integers on one line. The sum may exceed the range of int, so it must be computed with a 64-bit type (long long). If n is not a positive number, or if the input cannot be read, print exactly: Invalid input",
+  "rubric": "Correct sum for all valid inputs (including negative numbers and large totals); correct handling of n <= 0 and unreadable input; no undefined behaviour or memory errors; clear, readable code.",
+  "compiler": { "flags": ["-std=c11", "-Wall", "-Wextra", "-O0", "-g"], "link": ["-lm"] },
+  "timeout_sec": 2,
+  "memory_mb": 256,
+  "weights": { "tests": 0.7, "logic": 0.2, "quality": 0.1 },
+  "tests": [
+    { "name": "basic",          "input": "3\n1 2 3\n",          "expected": "6",             "points": 2 },
+    { "name": "negatives",      "input": "4\n-5 3 -2 1\n",      "expected": "-3",            "points": 1 },
+    { "name": "single",         "input": "1\n42\n",             "expected": "42",            "points": 1 },
+    { "name": "zero_n",         "input": "0\n",                 "expected": "Invalid input", "points": 1 },
+    { "name": "negative_n",     "input": "-2\n",                "expected": "Invalid input", "points": 1 },
+    { "name": "not_a_number",   "input": "abc\n",               "expected": "Invalid input", "points": 1 },
+    { "name": "overflow_int",   "input": "2\n2147483647 2147483647\n", "expected": "4294967294", "points": 1 },
+    { "name": "large_hidden",   "input_file": "large.in",       "points": 2, "hidden": true }
+  ]
+}
