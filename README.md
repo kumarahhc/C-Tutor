@@ -1,7 +1,7 @@
 # ceval: AI-assisted evaluator for C assignments
 
 Runs on a Windows PC with **CPU only** (tested design: 32 GB RAM), **Docker Desktop**,
-and a local **Qwen3-30B-A3B** model served by llama.cpp.
+and a local **Qwen3-30B-A3B** model served by **Ollama**.
 
 For each student it:
 
@@ -26,7 +26,7 @@ Only the standard library is needed (Python 3.10+). No `pip install`.
 c_eval_agent/
 ├── evaluate.py            main program (run this)
 ├── config.json            LLM, agent and sandbox settings
-├── start-llm.ps1          starts llama-server
+├── setup-ollama-model.ps1 imports your GGUF file into Ollama (once)
 ├── docker/
 │   ├── Dockerfile         sandbox image (gcc 14, valgrind, cppcheck)
 │   └── sandbox_runner.py  runs INSIDE the container
@@ -48,15 +48,35 @@ processors=4
 ```
 Then in PowerShell run `wsl --shutdown` and restart Docker Desktop.
 
-### 1.2 Install llama.cpp
-Download the **win-cpu-x64** zip from https://github.com/ggml-org/llama.cpp/releases
-and extract it to `C:\llama`. Put your model at `C:\models\Qwen3-30B-A3B-Q4_K_M.gguf`
-(or pass other paths to the script).
+### 1.2 Configure Ollama for one request at a time
+Parallel request slots each reserve context memory, which you can't spare on 32 GB.
+In PowerShell:
+```powershell
+setx OLLAMA_NUM_PARALLEL 1
+setx OLLAMA_MAX_LOADED_MODELS 1
+```
+Then quit Ollama from the system tray and start it again.
 
-### 1.3 Install Python
+### 1.3 Import your model into Ollama
+This uses your downloaded GGUF file and copies the official Qwen3 chat template
+(from the small `qwen3:0.6b` model), so thinking mode can be turned on and off:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup-ollama-model.ps1 -Gguf "C:\models\Qwen3-30B-A3B-Q4_K_M.gguf"
+```
+Ollama copies the file into its own store, so you need about 19 GB of free disk.
+Afterwards you can delete the original .gguf.
+
+Check the output of `ollama show qwen3-30b-a3b-local`: **Capabilities** should
+include `thinking`, and the context length should be 12288.
+
+*Alternative:* `ollama pull` the same model from https://ollama.com/library/qwen3
+(look for the 30b-a3b tag), then put that tag in `config.json` → `llm.model`.
+That's a ~19 GB download, but it needs no import step.
+
+### 1.4 Install Python
 Install Python 3.12 from https://www.python.org (tick "Add python.exe to PATH").
 
-### 1.4 Build the sandbox image
+### 1.5 Build the sandbox image
 In PowerShell, inside the `c_eval_agent` folder:
 ```powershell
 docker build -t ceval-sandbox .\docker
@@ -66,13 +86,13 @@ docker build -t ceval-sandbox .\docker
 
 ## 2. Every grading session
 
-**Terminal 1: start the model** (keep it open):
+Make sure Ollama (tray icon) and Docker Desktop are running. Optionally test the
+model first; the first answer takes a minute while 19 GB loads into RAM:
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start-llm.ps1
+ollama run qwen3-30b-a3b-local "Say hello /no_think"
 ```
-Wait for `server is listening`. You can test it at http://127.0.0.1:8080.
 
-**Terminal 2: run the evaluator:**
+**Run the evaluator:**
 ```powershell
 # quick check without the LLM (seconds)
 python evaluate.py assignments\lab1 --no-llm
@@ -151,10 +171,13 @@ default settings, so run large classes overnight.
 | `agent.ai_judgement: false` | skips the LLM AI-signal call (about 1 minute saved per student) |
 | `agent.max_probes` | fewer probe inputs means a faster sandbox step |
 | `agent.ai_reference_samples` | model-written solutions, generated **once** and cached in `results/.cache` |
-| `llm.thinking.max_tokens` | caps how long the model may think |
+| `llm.thinking.max_tokens` | caps how long the model may think (Ollama `num_predict`) |
+| `llm.num_ctx` | context size. Must match the Modelfile value: if a request asks for a different size, Ollama reloads the model |
+| `llm.keep_alive` | how long Ollama keeps the model in RAM between requests (default 60 min) |
 | `peer_similarity_threshold` | copy-flag threshold (0.85). Short tasks give naturally high similarity |
 
-`start-llm.ps1 -Threads N`: use your number of physical cores; more is usually not faster.
+To use llama.cpp or LM Studio instead, set `"provider": "openai"` and
+`"base_url": "http://127.0.0.1:8080/v1"` (or `:1234/v1` for LM Studio) in `config.json`.
 
 ---
 
@@ -180,8 +203,11 @@ default settings, so run large classes overnight.
 |---|---|
 | `Docker sandbox not ready: image ... not found` | `docker build -t ceval-sandbox .\docker` |
 | `docker did not respond` | start Docker Desktop and wait until it says "running" |
-| `LLM not reachable` | start `start-llm.ps1` and wait for "server is listening" |
-| llama-server crashes / PC freezes | close other apps; lower `-Context` to 8192; check `.wslconfig` memory |
+| `LLM not reachable` | start Ollama (tray icon); check `ollama list` shows `qwen3-30b-a3b-local` |
+| `model ... not found` | the name in `config.json` → `llm.model` must match `ollama list` |
+| `no thinking support` | the model was imported without the Qwen3 template: rerun `setup-ollama-model.ps1`, or set `agent.think_conclude` to `false` |
+| Out of memory / PC freezes | close other apps; set `OLLAMA_NUM_PARALLEL=1`; lower `num_ctx` to 8192 in **both** `config.json` and the script's `-Context`; check `.wslconfig` memory |
+| Very slow first call | normal: the model loads into RAM. It then stays loaded for `keep_alive` |
 | `model did not return valid JSON` | happens occasionally; the run continues. Re-run that student with `--students id --force` |
 | Mount errors on paths | avoid commas in folder names; paths with spaces are fine |
 | Debugging without Docker | `--local-sandbox` runs code directly on your PC. **Only for your own test files**, never for student code |

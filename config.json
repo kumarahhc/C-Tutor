@@ -1,10 +1,23 @@
 {
   "llm": {
-    "base_url": "http://127.0.0.1:8080/v1",
-    "model": "qwen3-30b-a3b",
+    "provider": "ollama",
+    "base_url": "http://127.0.0.1:11434",
+    "model": "qwen3-30b-a3b-local",
+    "num_ctx": 12288,
+    "keep_alive": "60m",
     "timeout_sec": 1200,
-    "thinking":    { "temperature": 0.6, "top_p": 0.95, "top_k": 20, "max_tokens": 3500 },
-    "no_thinking": { "temperature": 0.7, "top_p": 0.8,  "top_k": 20, "max_tokens": 1500 }
+    "thinking": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20,
+      "max_tokens": 3500
+    },
+    "no_thinking": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "max_tokens": 1500
+    }
   },
   "agent": {
     "max_probes": 5,

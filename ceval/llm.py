@@ -1,12 +1,13 @@
-"""Client for a local llama.cpp `llama-server` (OpenAI-compatible API).
+"""Client for a local LLM. Uses only the Python standard library.
 
-Also works with LM Studio or any other /v1/chat/completions server.
-Uses only the Python standard library.
+provider "ollama" (default): Ollama native API, http://127.0.0.1:11434/api/chat
+provider "openai": any OpenAI-compatible server (llama.cpp llama-server,
+                   LM Studio, ...), e.g. http://127.0.0.1:8080/v1
 
 Qwen3 notes
-  * Thinking mode wraps reasoning in <think>...</think>; it is stripped here.
-  * think=False appends "/no_think" and sets enable_thinking=false, which is
-    much faster on CPU. Use thinking only where deep reasoning pays off.
+  * think=True enables the model's reasoning mode (slower on CPU, deeper).
+    Reasoning text is discarded; only the final answer is returned.
+  * think=False is much faster. Use thinking only where it pays off.
 """
 from __future__ import annotations
 
@@ -25,8 +26,13 @@ class LLMError(RuntimeError):
 
 class LLMClient:
     def __init__(self, cfg: dict):
-        self.base_url = cfg.get("base_url", "http://127.0.0.1:8080/v1").rstrip("/")
+        self.provider = cfg.get("provider", "ollama")
+        default_url = "http://127.0.0.1:11434" if self.provider == "ollama" else "http://127.0.0.1:8080/v1"
+        self.base_url = cfg.get("base_url", default_url).rstrip("/")
         self.model = cfg.get("model", "qwen3-30b-a3b")
+        # Ollama: keep num_ctx identical on every request, otherwise the model reloads
+        self.num_ctx = int(cfg.get("num_ctx", 12288))
+        self.keep_alive = cfg.get("keep_alive", "60m")
         self.api_key = cfg.get("api_key", "")
         self.timeout = int(cfg.get("timeout_sec", 900))
         self.think = cfg.get("thinking", {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "max_tokens": 3000})
@@ -36,8 +42,8 @@ class LLMClient:
         self.stats = {"calls": 0, "seconds": 0.0, "completion_tokens": 0}
 
     # ------------------------------------------------------------- transport
-    def _post(self, payload: dict) -> dict:
-        req = urllib.request.Request(self.base_url + "/chat/completions",
+    def _post(self, payload: dict, path: str) -> dict:
+        req = urllib.request.Request(self.base_url + path,
                                      data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json"})
         if self.api_key:
@@ -51,6 +57,37 @@ class LLMClient:
             raise LLMError(f"cannot reach LLM at {self.base_url}: {e}") from e
 
     def chat(self, messages: list[dict], think: bool = False) -> str:
+        if self.provider == "ollama":
+            return self._chat_ollama(messages, think)
+        return self._chat_openai(messages, think)
+
+    def _chat_ollama(self, messages: list[dict], think: bool) -> str:
+        """Ollama native /api/chat: thinking is returned separately in message.thinking."""
+        p = self.think if think else self.fast
+        payload = {
+            "model": self.model, "messages": messages, "stream": False,
+            "think": think, "keep_alive": self.keep_alive,
+            "options": {"temperature": p["temperature"], "top_p": p["top_p"], "top_k": p["top_k"],
+                        "num_predict": p["max_tokens"], "num_ctx": self.num_ctx},
+        }
+        t0 = time.perf_counter()
+        try:
+            r = self._post(payload, "/api/chat")
+        except LLMError as e:
+            if think and "does not support thinking" in str(e):
+                raise LLMError("this Ollama model has no thinking support - create it with the "
+                               "Modelfile from the README, or set agent.think_conclude=false") from e
+            raise
+        self.stats["calls"] += 1
+        self.stats["seconds"] += time.perf_counter() - t0
+        self.stats["completion_tokens"] += int(r.get("eval_count", 0))
+        content = (r.get("message") or {}).get("content") or ""
+        content = THINK_RE.sub("", content)  # in case the template leaves tags inline
+        if "<think>" in content:
+            content = content.split("</think>")[-1] if "</think>" in content else ""
+        return content.strip()
+
+    def _chat_openai(self, messages: list[dict], think: bool) -> str:
         msgs = [dict(m) for m in messages]
         if not think:  # Qwen3 soft switch on the last user turn
             for m in reversed(msgs):
@@ -65,7 +102,7 @@ class LLMClient:
             "chat_template_kwargs": {"enable_thinking": think},
         }
         t0 = time.perf_counter()
-        r = self._post(payload)
+        r = self._post(payload, "/chat/completions")
         self.stats["calls"] += 1
         self.stats["seconds"] += time.perf_counter() - t0
         self.stats["completion_tokens"] += int((r.get("usage") or {}).get("completion_tokens", 0))

@@ -170,7 +170,8 @@ def main() -> None:
         log(f"Checking LLM at {llm.base_url} ...")
         ok, msg = llm.ping()
         if not ok:
-            sys.exit(f"LLM not reachable: {msg}\nStart llama-server first, or run with --no-llm.")
+            sys.exit(f"LLM not reachable: {msg}\nStart Ollama and check that config.json llm.model matches "
+                     "'ollama list', or run with --no-llm.")
         log("LLM ready.")
 
     subs = discover(assignment, results)
